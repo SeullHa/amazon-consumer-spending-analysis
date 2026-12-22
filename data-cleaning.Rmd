@@ -1,0 +1,139 @@
+---
+title: "amazon-data-cleaning"
+author: "Seul"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+```
+
+# Data Load
+```{r}
+survey <- read_csv("survey.csv")
+purchases <- read_csv("amazon-purchases.csv")
+```
+# Inner Join
+```{r}
+joined_dataset <- inner_join(purchases, survey, by = "Survey ResponseID")
+```
+
+# Data Cleaning 1: Filtering Relevant Observations
+- Purchases made in 2021.
+- Participants who use their Amazon accounts individually.
+- Participants who live in single-person households.
+```{r}
+filtered_dataset <- joined_dataset %>%
+  filter(year(`Order Date`) == 2021,
+             `Q-amazon-use-howmany` == "1 (just me!)",
+             `Q-amazon-use-hh-size` == "1 (just me!)") 
+
+filtered_dataset
+```
+
+# Data Cleaning 2: Creating Income Groups and Calculating Spending
+- Divide participants into two income groups: below $50,000 and $50,000 or more.
+- Exclude participants without valid income information.
+- Calculate spending per purchase record by multiplying the purchase price per unit by the quantity.
+```{r}
+mutated_dataset <- filtered_dataset %>%
+  mutate(`Income Group` = case_when(`Q-demos-income` %in% c("Less than $25,000", "$25,000 - $49,999") ~ "Below $50k",
+                                  `Q-demos-income` %in% c("$50,000 - $74,999", "$75,000 - $99,999", "$100,000 - $149,999", "$150,000 or more") ~ "$50k or more")
+         ) %>%
+  filter(!is.na(`Income Group`)) %>%
+  mutate(Spending = `Purchase Price Per Unit` * Quantity)
+
+mutated_dataset
+```
+
+# Data Cleaning 3: Calculating Annual Spending per Participant
+- Group purchase records by Survey ResponseID and Income Group.
+- Calculate each participant's total annual Amazon spending in 2021.
+- Create a dataset with one row per participant.
+
+```{r}
+annual_spending_dataset <- mutated_dataset %>%
+  group_by(`Survey ResponseID`, `Income Group`) %>%
+  summarize(
+    `Annual Spending` = sum(Spending)
+  )
+
+annual_spending_dataset
+```
+
+# Summary
+- Group participants by income group.
+- Calculate the sample size, mean, variance, and standard deviation of annual Amazon spending for each income group.
+```{r}
+summary <- annual_spending_dataset %>%
+  group_by(`Income Group`) %>%
+  summarise(
+    n = n(),
+    mean = mean(`Annual Spending`),
+    var = var(`Annual Spending`),
+    sd = sd(`Annual Spending`)
+  )
+
+summary
+```
+
+# Statistical Analysis
+```{r}
+high <- summary %>%
+  filter(`Income Group` == "$50k or more")
+
+low <- summary %>%
+  filter(`Income Group` == "Below $50k")
+
+x_bar <- high$mean
+y_bar <- low$mean
+
+nx <- high$n
+ny <- low$n
+
+sx2 <- high$var
+sy2 <- low$var
+
+# Standard Deviation Ratio
+sd_ratio <- sqrt(sx2) / sqrt(sy2)
+
+# Point Estimate
+pe <- x_bar - y_bar
+
+# Standard Error
+se_adj <- sqrt(sx2 / nx + sy2 / ny)
+
+# Test Statistic
+t <- pe / se_adj
+
+# Degrees of Freedom
+w <- (sx2 / nx + sy2 / ny)^2 /
+  ((sx2 / nx)^2 / (nx - 1) +
+   (sy2 / ny)^2 / (ny - 1))
+
+# P-value (Two-sided test)
+p <- 2 * pt(-abs(t), w)
+
+sd_ratio
+t
+w
+p
+```
+# Confidence Interval
+```{r}
+c <- 0.95
+
+# Critical Value
+t_value <- qt(c+(1-c)/2, w)
+
+# Margin of Error
+moe = t_value * se_adj
+
+# Confidence Interval
+left = pe - moe
+right = pe + moe
+
+c(left, right)
+```
